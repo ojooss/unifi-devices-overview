@@ -34,6 +34,26 @@ CMD ["sh", "-c", "vendor/bin/phpcs && vendor/bin/phpstan analyse --no-progress -
 
 # ---
 
+FROM base AS development
+
+RUN apt-get update && apt-get install -y --no-install-recommends cron \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY docker/apache.conf /etc/apache2/sites-available/000-default.conf
+COPY docker/php.ini /usr/local/etc/php/conf.d/uploads.ini
+COPY docker/entrypoint.sh /usr/local/bin/custom-entrypoint
+RUN chmod +x /usr/local/bin/custom-entrypoint
+
+WORKDIR /var/www/html
+COPY composer.json ./
+RUN composer install --no-scripts
+COPY . .
+
+ENTRYPOINT ["/usr/local/bin/custom-entrypoint"]
+CMD ["apache2-foreground"]
+
+# ---
+
 FROM base AS production
 
 LABEL maintainer="ojooss"

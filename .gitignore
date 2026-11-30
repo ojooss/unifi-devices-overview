@@ -9,3 +9,4 @@
 /var/data/
 /var/log/
 /vendor/
+/config/reference.php
