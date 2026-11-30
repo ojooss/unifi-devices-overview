@@ -268,6 +268,12 @@ The `@claude` workflow requires one secret in the repository settings
 
 ## Release Notes
 
+### 1.6.0 — 2026-11-30
+
+- **Changed:** Upgraded Symfony to 8.2.
+- **Changed:** Added a development Docker stage and a compose override for local development.
+- **Changed:** CI runs once per pull request, line endings are enforced as LF, and the Claude workflows were removed.
+
 ### 1.5.0 — 2026-11-19
 
 - **New:** Scheduled UniFi scan inside the container. Set `UNIFI_SCAN_SCHEDULE` to a cron expression (e.g. `0 * * * *`) and the container runs `app:unifi:scan` on that schedule; output goes to `docker logs`. No cron job on the host is needed.
