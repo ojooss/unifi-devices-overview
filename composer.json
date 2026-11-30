@@ -10,20 +10,20 @@
         "doctrine/doctrine-bundle": "^3.0",
         "doctrine/doctrine-migrations-bundle": "^4.0",
         "doctrine/orm": "^3.0",
-        "symfony/asset": "^8.1",
-        "symfony/asset-mapper": "^8.1",
-        "symfony/console": "^8.1",
-        "symfony/dotenv": "^8.1",
-        "symfony/form": "^8.1",
-        "symfony/framework-bundle": "^8.1",
-        "symfony/http-client": "^8.1",
-        "symfony/runtime": "^8.1",
-        "symfony/translation": "^8.1",
-        "symfony/twig-bundle": "^8.1",
-        "symfony/validator": "^8.1",
+        "symfony/asset": "8.2.*",
+        "symfony/asset-mapper": "8.2.*",
+        "symfony/console": "8.2.*",
+        "symfony/dotenv": "8.2.*",
+        "symfony/form": "8.2.*",
+        "symfony/framework-bundle": "8.2.*",
+        "symfony/http-client": "8.2.*",
+        "symfony/runtime": "8.2.*",
+        "symfony/translation": "8.2.*",
+        "symfony/twig-bundle": "8.2.*",
+        "symfony/validator": "8.2.*",
         "symfony/monolog-bundle": "^4.0",
-        "symfony/var-exporter": "^8.1",
-        "symfony/yaml": "^8.1"
+        "symfony/var-exporter": "8.2.*",
+        "symfony/yaml": "8.2.*"
     },
     "config": {
         "optimize-autoloader": true,
@@ -55,6 +55,6 @@
         "phpstan/phpstan-symfony": "^2.0",
         "phpunit/phpunit": "^13.0",
         "rector/rector": "^2.0",
-        "symfony/browser-kit": "^8.1"
+        "symfony/browser-kit": "8.2.*"
     }
 }
