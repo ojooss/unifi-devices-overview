@@ -1,0 +1,20 @@
+services:
+  webserver:
+    build:
+      context: .
+      target: development
+    restart: "no"
+    environment:
+      - APP_ENV=dev
+      - APP_DEBUG=1
+    volumes:
+      - ./:/var/www/html
+      # Keep the vendor/ directory built into the image (the host has none).
+      - vendor:/var/www/html/vendor
+
+volumes:
+  vendor:
+
+#
+# start dev stack with: docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
+#

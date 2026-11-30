@@ -11,6 +11,14 @@ Single container: Apache + PHP 8.4, SQLite in a Docker volume (`unifi-overview_d
 docker compose up --build -d   # http://localhost:8080
 ```
 
+Dev stack (live code via bind mount, `APP_ENV=dev`, dev dependencies):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+# after changing composer.json: rebuild and drop the cached vendor volume
+docker volume rm unifi-overview_vendor
+```
+
 ## Commands
 
 ```bash
