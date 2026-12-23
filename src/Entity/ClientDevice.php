@@ -112,6 +112,11 @@ class ClientDevice
         }
     }
 
+    public function setIpType(string $ipType): void
+    {
+        $this->ipType = $ipType;
+    }
+
     public function getId(): ?int
     {
         return $this->id;

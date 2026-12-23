@@ -35,7 +35,16 @@ class UnifiScanCommand extends Command
             return Command::FAILURE;
         }
 
-        $io->success(sprintf('Scan finished: %d new, %d updated.', $result['created'], $result['updated']));
+        foreach ($result['notes'] as $note) {
+            $io->warning($note);
+        }
+
+        $io->success(sprintf(
+            'Scan finished: %d new, %d updated, %d fixed IPs restored.',
+            $result['created'],
+            $result['updated'],
+            $result['restored'],
+        ));
 
         return Command::SUCCESS;
     }

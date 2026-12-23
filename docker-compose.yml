@@ -10,6 +10,7 @@ services:
       - UNIFI_SITE=${UNIFI_SITE:-default}
       - UNIFI_VERIFY_TLS=${UNIFI_VERIFY_TLS:-true}
       - UNIFI_SCAN_SCHEDULE=${UNIFI_SCAN_SCHEDULE:-}
+      - UNIFI_RESTORE_FIXED_IP=${UNIFI_RESTORE_FIXED_IP:-false}
     volumes:
       - data:/var/www/html/var/data
     ports:
