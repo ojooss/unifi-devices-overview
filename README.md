@@ -279,9 +279,9 @@ The `@claude` workflow requires one secret in the repository settings
 
 ## Release Notes
 
-### Unreleased
+### 1.7.0 — 2026-12-23
 
-- **New:** `UNIFI_RESTORE_FIXED_IP=true` restores a fixed-IP reservation that the Dream Machine lost (for example after a firmware update). The database is the reference; each restore is logged with the firmware version. `app:device:release-fixed <mac>` marks a device as no longer fixed.
+- **New:** `UNIFI_RESTORE_FIXED_IP=true` restores a fixed-IP reservation that the Dream Machine lost (for example after a firmware update). The database is the reference; each restore is printed by the scan command with the firmware version of the Dream Machine. `app:device:release-fixed <mac>` marks a device as no longer fixed.
 
 ### 1.6.0 — 2026-11-30
 
