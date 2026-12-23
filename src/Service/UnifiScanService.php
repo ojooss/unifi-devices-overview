@@ -11,6 +11,9 @@ use Psr\Log\LoggerInterface;
 
 class UnifiScanService
 {
+    private bool $firmwareRead = false;
+    private ?string $firmware = null;
+
     public function __construct(
         private readonly UnifiApiClient $apiClient,
         private readonly EntityManagerInterface $em,
@@ -18,6 +21,7 @@ class UnifiScanService
         private readonly ClientDeviceRepository $deviceRepository,
         private readonly LoggerInterface $logger,
         private readonly WebPortProbe $portProbe,
+        private readonly bool $restoreFixedIp = false,
     ) {
     }
 
@@ -30,14 +34,18 @@ class UnifiScanService
      * Queries the Dream Machine, creates new devices and updates known ones (matched by MAC).
      * Devices missing from the response are left untouched.
      *
-     * @return array{created: int, updated: int}
+     * With restoreFixedIp enabled the database is the reference for fixed addresses: a device stored
+     * as "fixed" whose reservation the controller no longer has gets it back, and stays "fixed" here.
+     *
+     * @return array{created: int, updated: int, restored: int, notes: list<string>}
      * @throws \RuntimeException when the Dream Machine cannot be queried
      */
     public function scan(): array
     {
         // Fetch first so that nothing is written when the controller is unreachable.
         $clients = $this->apiClient->fetchClients();
-        $networks = $this->syncNetworks();
+        $reported = [];
+        $networks = $this->syncNetworks($reported);
 
         $devices = [];
         foreach ($this->deviceRepository->findAll() as $device) {
@@ -47,6 +55,8 @@ class UnifiScanService
         $now = new \DateTimeImmutable();
         $created = 0;
         $updated = 0;
+        $restored = 0;
+        $notes = [];
         /** @var array<string, ClientDevice> $scanned */
         $scanned = [];
 
@@ -60,11 +70,17 @@ class UnifiScanService
                 $updated++;
             }
 
+            $keepFixed = false;
+            if ($this->restoreFixedIp && !$client['fixed'] && $device->getIpType() === 'fixed') {
+                $keepFixed = $this->restoreReservation($device, $client, $clients, $reported, $notes);
+                $restored += $keepFixed ? 1 : 0;
+            }
+
             $device->updateFromScan(
                 $client['network'] !== null ? ($networks[$client['network']] ?? null) : null,
-                $client['ip'],
+                $keepFixed ? '' : $client['ip'],
                 $client['hostname'],
-                $client['fixed'] ? 'fixed' : 'dynamic',
+                $client['fixed'] || $keepFixed ? 'fixed' : 'dynamic',
                 $now,
                 $client['seenAt'],
                 $client['name'],
@@ -76,7 +92,113 @@ class UnifiScanService
         $this->probeWebPorts($scanned);
         $this->em->flush();
 
-        return ['created' => $created, 'updated' => $updated];
+        return ['created' => $created, 'updated' => $updated, 'restored' => $restored, 'notes' => $notes];
+    }
+
+    /**
+     * Switches the reservation back on for a device the database knows as fixed.
+     * Returns true when the controller now holds the reservation again.
+     *
+     * @param array<string, mixed> $client
+     * @param list<array<string, mixed>> $clients
+     * @param list<array<string, mixed>> $reported
+     * @param list<string> $notes receives a line for every restored reservation
+     */
+    private function restoreReservation(
+        ClientDevice $device,
+        array $client,
+        array $clients,
+        array $reported,
+        array &$notes,
+    ): bool {
+        $mac = $device->getMacAddress();
+        $ip = $device->getIpAddress();
+        $id = $client['id'] ?? null;
+        $networkId = $client['networkId'] ?? $this->networkIdFor($ip, $reported);
+
+        if ($ip === '' || $id === null || $networkId === null) {
+            $this->logger->warning(
+                'Cannot restore fixed IP of {mac}: address, client id or network unknown.',
+                ['mac' => $mac],
+            );
+
+            return false;
+        }
+
+        foreach ($clients as $other) {
+            if ($other['mac'] !== $mac && $other['fixed'] && ($other['fixedIp'] ?: $other['ip']) === $ip) {
+                $this->logger->warning('Cannot restore fixed IP {ip} of {mac}: reserved for {other}.', [
+                    'ip' => $ip,
+                    'mac' => $mac,
+                    'other' => $other['mac'],
+                ]);
+
+                return false;
+            }
+        }
+
+        try {
+            $this->apiClient->setFixedIp($id, $ip, $networkId);
+        } catch (\RuntimeException $e) {
+            $this->logger->error('Could not restore fixed IP {ip} of {mac}: {message}', [
+                'ip' => $ip,
+                'mac' => $mac,
+                'message' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+
+        $context = [
+            'ip' => $ip,
+            'mac' => $mac,
+            'name' => $client['name'] ?? $client['hostname'] ?? '-',
+            'firmware' => $this->firmwareVersion(),
+        ];
+        $this->logger->warning('Restored the fixed IP {ip} of {mac} ({name}); UniFi firmware {firmware}.', $context);
+        $notes[] = sprintf(
+            'Restored fixed IP %s of %s (%s); UniFi firmware %s.',
+            $context['ip'],
+            $context['mac'],
+            $context['name'],
+            $context['firmware'],
+        );
+
+        return true;
+    }
+
+    private function firmwareVersion(): string
+    {
+        if (!$this->firmwareRead) {
+            $this->firmwareRead = true;
+            try {
+                $this->firmware = $this->apiClient->fetchFirmwareVersion();
+            } catch (\RuntimeException) {
+                $this->firmware = null;
+            }
+        }
+
+        return $this->firmware ?? 'unknown';
+    }
+
+    /**
+     * @param list<array<string, mixed>> $reported
+     */
+    private function networkIdFor(string $ip, array $reported): ?string
+    {
+        $long = ip2long($ip);
+        foreach ($reported as $network) {
+            if ($long === false || $network['id'] === null) {
+                continue;
+            }
+            [$address, $prefix] = explode('/', $network['subnet']);
+            $mask = (int) $prefix === 0 ? 0 : (~0 << (32 - (int) $prefix)) & 0xFFFFFFFF;
+            if (($long & $mask) === (ip2long($address) & $mask)) {
+                return $network['id'];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -96,9 +218,10 @@ class UnifiScanService
      * Creates or updates the networks reported by the controller.
      * A failure here is not fatal: devices are then matched against the networks already stored.
      *
+     * @param list<array<string, mixed>> $reportedNetworks receives the networks as the controller reports them
      * @return array<string, Network> keyed by network name
      */
-    private function syncNetworks(): array
+    private function syncNetworks(array &$reportedNetworks): array
     {
         $networks = [];
         foreach ($this->networkRepository->findAll() as $network) {
@@ -107,6 +230,7 @@ class UnifiScanService
 
         try {
             $reported = $this->apiClient->fetchNetworks();
+            $reportedNetworks = $reported;
         } catch (\RuntimeException $e) {
             $this->logger->warning('Could not read networks from UniFi: {message}', ['message' => $e->getMessage()]);
 

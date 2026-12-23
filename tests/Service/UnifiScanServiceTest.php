@@ -31,14 +31,18 @@ class UnifiScanServiceTest extends TestCase
         array $knownNetworks = [],
         ?EntityManagerInterface $em = null,
         array $openPorts = [],
+        bool $restoreFixedIp = false,
+        ?UnifiApiClient $api = null,
     ): UnifiScanService {
         $probe = $this->createStub(WebPortProbe::class);
         $probe->method('probe')->willReturn($openPorts);
 
-        $api = $this->createStub(UnifiApiClient::class);
-        $api->method('isConfigured')->willReturn(true);
-        $api->method('fetchClients')->willReturn($clients);
-        $api->method('fetchNetworks')->willReturn($networks);
+        if (!$api instanceof UnifiApiClient) {
+            $api = $this->createStub(UnifiApiClient::class);
+            $api->method('fetchClients')->willReturn($clients);
+            $api->method('fetchNetworks')->willReturn($networks);
+            $api->method('isConfigured')->willReturn(true);
+        }
 
         $networkRepo = $this->createStub(NetworkRepository::class);
         $networkRepo->method('findAll')->willReturn($knownNetworks);
@@ -52,6 +56,7 @@ class UnifiScanServiceTest extends TestCase
             $deviceRepo,
             new NullLogger(),
             $probe,
+            $restoreFixedIp,
         );
     }
 
@@ -67,6 +72,9 @@ class UnifiScanServiceTest extends TestCase
             'hostname' => 'host',
             'name' => 'Alias',
             'fixed' => false,
+            'fixedIp' => '',
+            'id' => 'id-' . $mac,
+            'networkId' => 'net-1',
             'seenAt' => new \DateTimeImmutable('2026-05-01 12:00:00'),
             'network' => null,
         ];
@@ -86,7 +94,7 @@ class UnifiScanServiceTest extends TestCase
             em: $em,
         )->scan();
 
-        $this->assertSame(['created' => 1, 'updated' => 1], $result);
+        $this->assertSame(['created' => 1, 'updated' => 1, 'restored' => 0, 'notes' => []], $result);
         $this->assertSame('192.168.3.10', $known->getIpAddress());
         $this->assertSame('Alias', $known->getUnifiAlias());
     }
@@ -98,7 +106,7 @@ class UnifiScanServiceTest extends TestCase
             $this->client('aa:aa:aa:aa:aa:01'),
         ])->scan();
 
-        $this->assertSame(['created' => 1, 'updated' => 1], $result);
+        $this->assertSame(['created' => 1, 'updated' => 1, 'restored' => 0, 'notes' => []], $result);
     }
 
     public function testKeepsUserEditsAndDataTheApiDoesNotProvide(): void
@@ -201,7 +209,7 @@ class UnifiScanServiceTest extends TestCase
             $this->createStub(WebPortProbe::class),
         );
 
-        $this->assertSame(['created' => 1, 'updated' => 0], $service->scan());
+        $this->assertSame(['created' => 1, 'updated' => 0, 'restored' => 0, 'notes' => []], $service->scan());
     }
 
     public function testClientFailureWritesNothing(): void
@@ -254,5 +262,117 @@ class UnifiScanServiceTest extends TestCase
 
         $device->setWebPorts([]);
         $this->assertNull($device->getWebUrl());
+    }
+
+    private function fixedDevice(string $mac, string $ip): ClientDevice
+    {
+        $device = new ClientDevice($mac, new \DateTimeImmutable('2026-01-01'));
+        $device->update(null, $ip, 'h', 'fixed', null, new \DateTimeImmutable(), new \DateTimeImmutable('2026-01-01'));
+
+        return $device;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $clients
+     * @return UnifiApiClient&\PHPUnit\Framework\MockObject\MockObject
+     */
+    private function apiWith(array $clients): UnifiApiClient
+    {
+        $api = $this->createMock(UnifiApiClient::class);
+        $api->method('fetchClients')->willReturn($clients);
+        $api->method('fetchNetworks')->willReturn([
+            [
+                'id' => 'net-dmz',
+                'name' => 'DMZ',
+                'subnet' => '192.168.3.0/24',
+                'rangeStart' => null,
+                'rangeEnd' => null,
+            ],
+        ]);
+
+        return $api;
+    }
+
+    public function testRestoresLostReservationOfDeviceStoredAsFixed(): void
+    {
+        $device = $this->fixedDevice('aa:aa:aa:aa:aa:01', '192.168.3.50');
+        $api = $this->apiWith([$this->client('aa:aa:aa:aa:aa:01', ['ip' => '192.168.3.99', 'networkId' => null])]);
+        $api->expects($this->once())->method('setFixedIp')->with('id-aa:aa:aa:aa:aa:01', '192.168.3.50', 'net-dmz');
+        $api->method('fetchFirmwareVersion')->willReturn('5.1.1');
+
+        $result = $this->makeService([], knownDevices: [$device], restoreFixedIp: true, api: $api)->scan();
+
+        $this->assertSame(1, $result['restored']);
+        $this->assertSame(
+            ['Restored fixed IP 192.168.3.50 of aa:aa:aa:aa:aa:01 (Alias); UniFi firmware 5.1.1.'],
+            $result['notes'],
+        );
+        $this->assertSame('fixed', $device->getIpType());
+        $this->assertSame('192.168.3.50', $device->getIpAddress());
+    }
+
+    public function testDoesNotWriteWhenRestoreIsDisabled(): void
+    {
+        $device = $this->fixedDevice('aa:aa:aa:aa:aa:01', '192.168.3.50');
+        $api = $this->apiWith([$this->client('aa:aa:aa:aa:aa:01')]);
+        $api->expects($this->never())->method('setFixedIp');
+
+        $result = $this->makeService([], knownDevices: [$device], api: $api)->scan();
+
+        $this->assertSame(0, $result['restored']);
+        $this->assertSame('dynamic', $device->getIpType());
+    }
+
+    public function testLeavesFixedDevicesAndDynamicDevicesAlone(): void
+    {
+        $fixedInUnifi = $this->fixedDevice('aa:aa:aa:aa:aa:01', '192.168.3.50');
+        $dynamic = new ClientDevice('aa:aa:aa:aa:aa:02', new \DateTimeImmutable('2026-01-01'));
+        $api = $this->apiWith([
+            $this->client('aa:aa:aa:aa:aa:01', ['fixed' => true, 'fixedIp' => '192.168.3.50', 'ip' => '192.168.3.50']),
+            $this->client('aa:aa:aa:aa:aa:02'),
+        ]);
+        $api->expects($this->never())->method('setFixedIp');
+
+        $this->makeService([], knownDevices: [$fixedInUnifi, $dynamic], restoreFixedIp: true, api: $api)->scan();
+
+        $this->assertSame('fixed', $fixedInUnifi->getIpType());
+        $this->assertSame('dynamic', $dynamic->getIpType());
+    }
+
+    public function testSkipsRestoreWhenAddressIsReservedForAnotherDevice(): void
+    {
+        $device = $this->fixedDevice('aa:aa:aa:aa:aa:01', '192.168.3.50');
+        $api = $this->apiWith([
+            $this->client('aa:aa:aa:aa:aa:01'),
+            $this->client('aa:aa:aa:aa:aa:02', ['fixed' => true, 'fixedIp' => '192.168.3.50']),
+        ]);
+        $api->expects($this->never())->method('setFixedIp');
+
+        $result = $this->makeService([], knownDevices: [$device], restoreFixedIp: true, api: $api)->scan();
+
+        $this->assertSame(0, $result['restored']);
+    }
+
+    public function testFailedRestoreDoesNotAbortTheScan(): void
+    {
+        $device = $this->fixedDevice('aa:aa:aa:aa:aa:01', '192.168.3.50');
+        $api = $this->apiWith([$this->client('aa:aa:aa:aa:aa:01'), $this->client('aa:aa:aa:aa:aa:02')]);
+        $api->expects($this->once())->method('setFixedIp')->willThrowException(new \RuntimeException('HTTP 400'));
+
+        $result = $this->makeService([], knownDevices: [$device], restoreFixedIp: true, api: $api)->scan();
+
+        $this->assertSame(['created' => 1, 'updated' => 1, 'restored' => 0, 'notes' => []], $result);
+        $this->assertSame('dynamic', $device->getIpType());
+    }
+
+    public function testRestoreWithoutKnownNetworkIsSkipped(): void
+    {
+        $device = $this->fixedDevice('aa:aa:aa:aa:aa:01', '10.9.9.9');
+        $api = $this->apiWith([$this->client('aa:aa:aa:aa:aa:01', ['networkId' => null])]);
+        $api->expects($this->never())->method('setFixedIp');
+
+        $this->makeService([], knownDevices: [$device], restoreFixedIp: true, api: $api)->scan();
+
+        $this->assertSame('dynamic', $device->getIpType());
     }
 }

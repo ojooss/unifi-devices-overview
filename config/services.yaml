@@ -18,3 +18,7 @@ services:
             $apiKey: '%env(UNIFI_API_KEY)%'
             $site: '%env(UNIFI_SITE)%'
             $verifyTls: '%env(bool:UNIFI_VERIFY_TLS)%'
+
+    App\Service\UnifiScanService:
+        arguments:
+            $restoreFixedIp: '%env(bool:UNIFI_RESTORE_FIXED_IP)%'

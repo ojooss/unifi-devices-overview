@@ -119,6 +119,16 @@ docker compose --env-file .env.local up -d
 
 See [Configuration](#configuration) for all variables. Without `UNIFI_API_KEY` the scan button is hidden.
 
+### Keeping fixed IPs
+
+A firmware update or a restore on the Dream Machine can switch off the "Fixed IP Address" setting of clients. With `UNIFI_RESTORE_FIXED_IP=true` the database is the reference: when a device is stored as **fixed** but the Dream Machine reports it without a reservation, the scan switches the reservation back on, using the IP stored in the database. Nothing is changed when another device holds that address or when the network is unknown. Every restore is printed by the scan command (so it shows up in `docker logs` for a scheduled scan) with the MAC, the IP and the firmware version of the Dream Machine. The API key needs write access to the clients for this.
+
+If you remove a fixed IP on purpose, tell the application, otherwise it is put back with the next scan:
+
+```bash
+docker compose exec webserver php bin/console app:device:release-fixed aa:bb:cc:dd:ee:ff
+```
+
 ### 4. Run a scan
 
 - Click **Scan UniFi** on the overview page, or
@@ -163,6 +173,7 @@ All configuration is done in the `.env` file or via environment variables passed
 | `UNIFI_SITE`     | `default`                            | UniFi site name                                 |
 | `UNIFI_VERIFY_TLS` | `true`                             | Set to `false` for a self-signed certificate    |
 | `UNIFI_SCAN_SCHEDULE` | *(empty)*                       | Cron expression for a scheduled scan, e.g. `0 * * * *`; empty disables it |
+| `UNIFI_RESTORE_FIXED_IP` | `false`                      | `true` lets the scan put a lost fixed-IP reservation back on the Dream Machine (writes to UniFi), see [Keeping fixed IPs](#keeping-fixed-ips) |
 
 ### Language
 
@@ -267,6 +278,10 @@ The `@claude` workflow requires one secret in the repository settings
 ---
 
 ## Release Notes
+
+### Unreleased
+
+- **New:** `UNIFI_RESTORE_FIXED_IP=true` restores a fixed-IP reservation that the Dream Machine lost (for example after a firmware update). The database is the reference; each restore is logged with the firmware version. `app:device:release-fixed <mac>` marks a device as no longer fixed.
 
 ### 1.6.0 — 2026-11-30
 

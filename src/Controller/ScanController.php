@@ -27,7 +27,10 @@ class ScanController extends AbstractController
 
         try {
             $result = $scanService->scan();
-            $this->addFlash('success', $translator->trans('message.scan.success', $result));
+            $this->addFlash('success', $translator->trans('message.scan.success', [
+                'created' => $result['created'],
+                'updated' => $result['updated'],
+            ]));
         } catch (\RuntimeException $e) {
             $logger->error('Scan failed: {message}', ['message' => $e->getMessage(), 'exception' => $e]);
             $this->addFlash('danger', $translator->trans('message.scan.error', ['error' => $e->getMessage()]));

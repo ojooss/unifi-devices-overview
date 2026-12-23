@@ -155,4 +155,61 @@ class UnifiApiClientTest extends TestCase
 
         new UnifiApiClient(new MockHttpClient(), '', '')->fetchClients();
     }
+
+    public function testFetchClientsExposesIdsAndReservation(): void
+    {
+        $client = $this->makeClient($this->json(['data' => [
+            [
+                '_id' => 'abc',
+                'mac' => 'aa:aa:aa:aa:aa:01',
+                'use_fixedip' => false,
+                'fixed_ip' => '192.168.3.5',
+                'network_id' => 'n1',
+            ],
+        ]]));
+
+        $row = $client->fetchClients()[0];
+
+        $this->assertSame('abc', $row['id']);
+        $this->assertSame('192.168.3.5', $row['fixedIp']);
+        $this->assertSame('n1', $row['networkId']);
+    }
+
+    public function testSetFixedIpSendsPutWithReservation(): void
+    {
+        $captured = [];
+        $callback = function (string $method, string $url, array $options) use (&$captured): MockResponse {
+            $captured = ['method' => $method, 'url' => $url, 'body' => $options['body'] ?? ''];
+
+            return $this->json(['data' => [[]]]);
+        };
+
+        new UnifiApiClient(new MockHttpClient($callback), 'https://udm.example', 'secret-key', 'default')
+            ->setFixedIp('abc', '192.168.3.5', 'n1');
+
+        $this->assertSame('PUT', $captured['method']);
+        $this->assertSame('https://udm.example/proxy/network/api/s/default/rest/user/abc', $captured['url']);
+        $this->assertSame(
+            ['use_fixedip' => true, 'fixed_ip' => '192.168.3.5', 'network_id' => 'n1'],
+            json_decode((string) $captured['body'], true),
+        );
+    }
+
+    public function testSetFixedIpFailureThrowsWithoutLeakingTheKey(): void
+    {
+        try {
+            $this->makeClient($this->json([], 400))->setFixedIp('abc', '192.168.3.5', 'n1');
+            $this->fail('Expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('400', $e->getMessage());
+            $this->assertStringNotContainsString('secret-key', $e->getMessage());
+        }
+    }
+
+    public function testFetchFirmwareVersion(): void
+    {
+        $withVersion = $this->makeClient($this->json(['data' => [['version' => '5.1.1']]]));
+        $this->assertSame('5.1.1', $withVersion->fetchFirmwareVersion());
+        $this->assertNull($this->makeClient($this->json(['data' => []]))->fetchFirmwareVersion());
+    }
 }
